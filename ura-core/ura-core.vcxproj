@@ -19,6 +19,21 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\minhook\src\buffer.c">
+      <ObjectFileName>$(IntDir)minhook\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\minhook\src\hook.c">
+      <ObjectFileName>$(IntDir)minhook\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\minhook\src\trampoline.c">
+      <ObjectFileName>$(IntDir)minhook\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\minhook\src\hde\hde32.c">
+      <ObjectFileName>$(IntDir)minhook\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="..\minhook\src\hde\hde64.c">
+      <ObjectFileName>$(IntDir)minhook\</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="dllproxy\proxy.cpp" />
     <ClCompile Include="hook.cpp" />
     <ClCompile Include="il2cpp\il2cpp_symbols.cpp" />
@@ -28,6 +43,7 @@
       <AdditionalIncludeDirectories Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">..\;..\minhook\include;..\rapidjson\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalIncludeDirectories Condition="'$(Configuration)|$(Platform)'=='Release|x64'">..\;..\minhook\include;..\rapidjson\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
+    <ClCompile Include="partner_lookup\partner_lookup.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="dllproxy\proxy.def" />
@@ -48,12 +64,8 @@
     <ClInclude Include="MsgPack\msgpack_modify.hpp" />
     <ClInclude Include="notifier\httplib.h" />
     <ClInclude Include="notifier\notifier.hpp" />
+    <ClInclude Include="partner_lookup\partner_lookup.hpp" />
     <ClInclude Include="stdinclude.hpp" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\minhook\build\VC16\libMinHook.vcxproj">
-      <Project>{f142a341-5ee0-442d-a15f-98ae9b48dbae}</Project>
-    </ProjectReference>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>16.0</VCProjectVersion>
@@ -79,13 +91,13 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v142</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <CharacterSet>NotSet</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v142</PlatformToolset>
+    <PlatformToolset>v143</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>NotSet</CharacterSet>
   </PropertyGroup>

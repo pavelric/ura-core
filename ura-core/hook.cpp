@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <./notifier/notifier.hpp>
 #include <./MsgPack/msgpack_data.hpp>
+#include <./partner_lookup/partner_lookup.hpp>
 #include <thread>
 #include <string>
 #include <vector> 
@@ -24,39 +25,7 @@ namespace
 	void* HttpHelper_CompressRequest_addr = nullptr;
 	void* HttpHelper_DecompressResponse_orig = nullptr;
 	void* HttpHelper_DecompressResponse_addr = nullptr;
-
-	void print_hex_dump(const char* buffer, size_t length) {
-		if (!buffer) {
-			printf("  [Buffer is NULL]\n");
-			return;
-		}
-		printf("  Buffer Length: %zu (0x%zX) bytes\n", length, length);
-
-		const int bytes_per_line = 16;
-		for (size_t i = 0; i < length; i += bytes_per_line) {
-			// Print address offset
-			printf("  %08zX: ", i);
-
-			// Print hex values
-			for (int j = 0; j < bytes_per_line; ++j) {
-				if (i + j < length) {
-					printf("%02X ", static_cast<unsigned char>(buffer[i + j]));
-				}
-				else {
-					printf("   ");
-				}
-			}
-			printf(" ");
-
-			for (int j = 0; j < bytes_per_line; ++j) {
-				if (i + j < length) {
-					char c = buffer[i + j];
-					putchar(isprint(static_cast<unsigned char>(c)) ? c : '.');
-				}
-			}
-			printf("\n");
-		}
-	}
+	void* CommonHeader_orig = nullptr;
 
 	HMODULE __stdcall load_library_w_hook(const wchar_t* path)
 	{
@@ -228,6 +197,33 @@ namespace
 		}
 	}
 
+	// Simple Base64 encoder for small buffers
+	static const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string base64_encode(const uint8_t* data, size_t len) {
+		std::string out;
+		out.reserve(((len + 2) / 3) * 4);
+		for (size_t i = 0; i < len; i += 3) {
+			uint32_t triple = 0;
+			int padding = 0;
+			triple |= data[i] << 16;
+			if (i + 1 < len) {
+				triple |= data[i + 1] << 8;
+			} else {
+				padding++;
+			}
+			if (i + 2 < len) {
+				triple |= data[i + 2];
+			} else {
+				padding++;
+			}
+			out.push_back(kB64[(triple >> 18) & 0x3F]);
+			out.push_back(kB64[(triple >> 12) & 0x3F]);
+			out.push_back(padding >= 2 ? '=' : kB64[(triple >> 6) & 0x3F]);
+			out.push_back(padding >= 1 ? '=' : kB64[triple & 0x3F]);
+		}
+		return out;
+	}
+
 	Il2CppArraySize_t<int8_t>* HttpHelper_CompressRequest_hook(Il2CppArraySize_t<int8_t>* data) {
 		printf("We have successfully infiltrated the Compress Request function...\n");
 
@@ -267,16 +263,24 @@ namespace
 	Il2CppArraySize_t<int8_t>* HttpHelper_DecompressResponse_hook(Il2CppArraySize_t<int8_t>* compressed) {
 		printf("We have successfully infiltrated the Decompress Response function...\n");
 
+#if defined _DEBUG
 		SaveIl2CppArrayData(compressed, "response_compressed");
+#endif
 
 		auto data = reinterpret_cast<decltype(HttpHelper_DecompressResponse_hook)*>(HttpHelper_DecompressResponse_orig)(compressed);
 		auto buf = reinterpret_cast<const char*>(data) + kIl2CppSizeOfArray;
 
+		if (g_partner_lookup && data)
+		{
+			partner_lookup::on_response(buf, static_cast<size_t>(data->max_length));
+		}
+
+#if defined _DEBUG
 		//printf("[DEBUG] Reported data->max_length: %u\n", data->max_length);
 		
 
 		// first 256 bytes of the buffer to see what it contains
-		//printf("[DEBUG] Hex dump of the first 256 bytes of the response buffer:\n");
+		//printf("response buffer:\n");
 		//print_hex_dump(buf, (data->max_length > 256) ? 256 : data->max_length);
 
 		SaveIl2CppArrayData(data, "response_uncompressed");
@@ -286,7 +290,7 @@ namespace
 			const int HEADER_SIZE = 0; // No 170-bytes long header? Might be because of where we retrieve the data?
 			
 			if (buffer_length > 50 * 1024 * 1024) {
-				printf("[MsgPack Saver] Warning: Response buffer is very large (%zu bytes), skipping JSON conversion\n", buffer_length);
+				printf("Warning: large response buffer (%zu bytes), skipping JSON conversion\n", buffer_length);
 			} else {
 				//MsgPackData::DisplayMsgPackData(buf + HEADER_SIZE, buffer_length - HEADER_SIZE);
 				MsgPackData::SaveMsgPackData(buf + HEADER_SIZE, buffer_length - HEADER_SIZE, "response");
@@ -294,23 +298,52 @@ namespace
 
 		}
 		catch (const std::exception& e) {
-			// e.what() contains the error message from the exception
-			printf("[ERROR] An exception occurred while reading the response: %s\n", e.what());
+			printf("Exception: %s\n", e.what());
 		}
 		catch (...) {
-			printf("An error occurred while trying to read the response received\n");
+			printf("Unknown error\n");
 		}
-
+#endif
 
 		return data;
 	}
 
+	// New hook for LibNative.Network.CommonHeader(): byte[] CommonHeader()
+	Il2CppArraySize_t<int8_t>* CommonHeader_hook() {
+		printf("We have successfully infiltrated the LibNative.Network.CommonHeader function...\n");
+
+		// Call the original to obtain the header bytes
+		auto result = reinterpret_cast<decltype(CommonHeader_hook)*>(CommonHeader_orig)();
+		if (!result) {
+			printf("[CommonHeader] Original returned null.\n");
+			return result;
+		}
+
+		// Save raw bytes to file
+		//SaveIl2CppArrayData(result, "common_header");
+
+		// Prepare base64 output
+		const uint8_t* buf = reinterpret_cast<const uint8_t*>(reinterpret_cast<const char*>(result) + kIl2CppSizeOfArray);
+		size_t len = static_cast<size_t>(result->max_length);
+
+		if (len == 0) {
+			printf("[CommonHeader] Empty header (0 bytes).\n");
+			return result;
+		}
+
+		std::string b64 = base64_encode(buf, len);
+		printf("[CommonHeader] Length: %zu bytes\n", len);
+		printf("[CommonHeader] Base64: %s\n", b64.c_str());
+
+		return result;
+	}
 
 	bool patch_game_assembly()
 	{
 		printf("Trying to patch GameAssembly.dll...\n");
 
-		auto il2cpp_module = GetModuleHandle("GameAssembly.dll");
+
+		auto il2cpp_module = GetModuleHandleA("GameAssembly.dll");
 
 		// load il2cpp exported functions
 		il2cpp_symbols::init(il2cpp_module);
@@ -326,6 +359,7 @@ namespace
 #pragma endregion
 #pragma region HOOK_ADDRESSES
 		auto set_fps_addr = il2cpp_resolve_icall("UnityEngine.Application::set_targetFrameRate(System.Int32)");
+
 
 		auto get_DatabaseSavePath_addr = il2cpp_symbols::get_method_pointer(
 			"umamusume.dll", "Gallop",
@@ -346,7 +380,8 @@ namespace
 			"LibNative.Runtime.dll", "LibNative.LZ4",
 			"Plugin", "LZ4_decompress_safe_ext", 4
 		);
-		const auto libnative = GetModuleHandle("libnative.dll");
+
+		//const auto libnative = GetModuleHandleA("libnative.dll");
 		//LZ4_compress_default_ext_addr = GetProcAddress(libnative, "LZ4_compress_default_ext");
 		//LZ4_decompress_safe_ext_addr = GetProcAddress(libnative, "LZ4_decompress_safe_ext");
 		//if (LZ4_compress_default_ext_addr == nullptr || LZ4_decompress_safe_ext_addr == nullptr)
@@ -358,15 +393,33 @@ namespace
 			"HttpHelper", "CompressRequest", 1
 		);
 
-		auto HttpHelper_DecompressResponse_addr = il2cpp_symbols::get_method_pointer(
-			"umamusume.dll", "Gallop",
-			"HttpHelper", "DecompressResponse", 1
+		auto CommonHeader_addr = il2cpp_symbols::get_method_pointer(
+			"LibNative.Runtime.dll", "LibNative", "Network",
+			"CommonHeader", 0
 		);
-		ADD_HOOK(HttpHelper_DecompressResponse, "Gallop.HttpHelper::DecompressResponse at %p\n");
+
+
 		ADD_HOOK(HttpHelper_CompressRequest, "Gallop.HttpHelper::CompressRequest at %p\n");
+
+		ADD_HOOK(CommonHeader, "LibNative.Network.Plugin.CommonHeader at %p\n");
+
 #endif
 
 #pragma endregion
+		bool hook_responses = g_partner_lookup;
+#if defined _DEBUG
+		hook_responses = true; // Debug also dumps every response
+#endif
+		if (hook_responses) {
+			auto HttpHelper_DecompressResponse_addr = il2cpp_symbols::get_method_pointer(
+				"umamusume.dll", "Gallop",
+				"HttpHelper", "DecompressResponse", 1
+			);
+			ADD_HOOK(HttpHelper_DecompressResponse, "Gallop.HttpHelper::DecompressResponse at %p\n");
+		}
+		if (g_partner_lookup) {
+			partner_lookup::log_line("Watching server replies for partner IDs and saved partners");
+		}
 		if (g_max_fps != -1) {
 			ADD_HOOK(set_fps, "UnityEngine.Application.set_targetFrameRate at %p \n");
 		}

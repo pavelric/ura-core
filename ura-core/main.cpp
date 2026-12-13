@@ -12,6 +12,7 @@ bool compatible_mode = false;
 int g_max_fps = 60;
 int g_vertical_sync_count = 0;
 bool g_skip_single_instance_check = true;
+bool g_partner_lookup = true;
 std::string g_notifier_host = "http://127.0.0.1:4693";
 std::string g_savedata_path = "";
 
@@ -46,6 +47,8 @@ namespace
 				g_savedata_path = document["savedata_path"].GetString();
 			if (document.HasMember("skip_single_instance_check"))
 				g_skip_single_instance_check = document["skip_single_instance_check"].GetBool();
+			if (document.HasMember("partner_lookup"))
+				g_partner_lookup = document["partner_lookup"].GetBool();
 			if (document.HasMember("vertical_sync_count"))
 				g_vertical_sync_count = document["vertical_sync_count"].GetInt();
 		}
